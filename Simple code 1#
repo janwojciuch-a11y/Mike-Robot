@@ -1,0 +1,135 @@
+extends Node2D
+
+# ------- Layout -------
+@export var eye_spacing := 105.0
+
+# Glasses lens (square-ish)
+@export var lens_size := Vector2(90, 70)
+@export var lens_roundness := 6.0
+@export var lens_frame_thickness := 6.0
+
+# Actual eye (circle) inside the lens
+@export var eye_radius := 26.0              # BLUE CIRCLE
+@export var pupil_radius := 12.0
+@export var pupil_max_offset := 14.0
+@export var pupil_smooth := 20.0
+
+# ------- Blink Settings (LESS frequent + LESS deep) -------
+@export var blink_min := 4.0        # minimum seconds between blinks
+@export var blink_max := 8.0        # maximum seconds between blinks
+@export var blink_speed := 2.0      # lower = slower blink
+@export var max_blink := 0.45       # 0..1 (smaller = not as low)
+
+# ------- Mouth (OPEN semicircle) -------
+@export var mouth_y_offset := 105.0
+@export var mouth_radius := 34.0
+@export var mouth_thickness := 10.0
+@export var mouth_open := 0.85      # 0..1 (how tall the opening is)
+@export var mouth_bob_amount := 2.5 # subtle idle bob
+
+# ------- Colors -------
+@export var bg_color := Color(0.05, 0.05, 0.05)
+@export var lens_white := Color(1, 1, 1, 1)                 # glasses white
+@export var eye_blue := Color(0.0, 0.55, 1.0, 1.0)          # blue eye circle
+@export var pupil_black := Color(0, 0, 0, 1)
+@export var glare_color := Color(1, 1, 1, 0.15)
+@export var mouth_outline := Color(1, 1, 1, 1)
+@export var mouth_inside := Color(0, 0, 0, 1)               # inside mouth (black)
+
+var pupil_offset := Vector2.ZERO
+var blink_amount := 0.0
+
+# blink state machine
+var time_to_next_blink := 0.0
+var blink_phase := 0 # 0 waiting, 1 closing, 2 opening
+var rng := RandomNumberGenerator.new()
+
+var t := 0.0
+
+func _ready() -> void:
+	rng.randomize()
+	time_to_next_blink = rng.randf_range(blink_min, blink_max)
+
+func _process(delta: float) -> void:
+	t += delta
+	var center = get_viewport_rect().size * 0.5
+
+	# --- LOOK LOGIC (mouse for testing; replace later with AI target) ---
+	var mouse_pos = get_global_mouse_position()
+	var to_mouse = mouse_pos - center
+	var target := Vector2.ZERO
+	if to_mouse.length() > 0.001:
+		target = to_mouse.normalized() * min(to_mouse.length() * 0.15, pupil_max_offset)
+	pupil_offset = pupil_offset.lerp(target, 1.0 - exp(-pupil_smooth * delta))
+
+	# --- CLEAN BLINK LOGIC (random interval) ---
+	if blink_phase == 0:
+		time_to_next_blink -= delta
+		if time_to_next_blink <= 0.0:
+			blink_phase = 1
+
+	elif blink_phase == 1:
+		blink_amount = lerp(blink_amount, max_blink, blink_speed * delta)
+		if blink_amount >= max_blink - 0.02:
+			blink_phase = 2
+
+	elif blink_phase == 2:
+		blink_amount = lerp(blink_amount, 0.0, blink_speed * delta)
+		if blink_amount <= 0.02:
+			blink_amount = 0.0
+			blink_phase = 0
+			time_to_next_blink = rng.randf_range(blink_min, blink_max)
+
+	queue_redraw()
+
+func _draw() -> void:
+	var vp = get_viewport_rect()
+	var center = vp.size * 0.5
+
+	# background
+	draw_rect(Rect2(Vector2.ZERO, vp.size), bg_color, true)
+
+	var left_pos = center + Vector2(-eye_spacing * 0.5, 0)
+	var right_pos = center + Vector2(eye_spacing * 0.5, 0)
+
+	_draw_lens_with_eye(left_pos)
+	_draw_lens_with_eye(right_pos)
+
+	# Bridge & Tape (white)
+	draw_rect(Rect2(center.x - 18, center.y - 4, 36, 8), lens_white, true)
+	draw_rect(Rect2(center.x - 8, center.y - 8, 16, 16), lens_white, true)
+
+	# Mouth (open semicircle) — UPSIDE DOWN (SMILE / bowl shape ∪
+
+func _draw_lens_with_eye(pos: Vector2) -> void:
+	var lens_rect = Rect2(pos - lens_size * 0.5, lens_size)
+
+	# --- Square glasses lens (WHITE OUTLINE) ---
+	_draw_rounded_rect(lens_rect, lens_roundness, lens_white) # outer
+	var inner = lens_rect.grow(-lens_frame_thickness)
+	_draw_rounded_rect(inner, max(2.0, lens_roundness - lens_frame_thickness), bg_color) # cutout
+
+	# --- Blue circular eye inside the lens ---
+	draw_circle(pos, eye_radius, eye_blue)
+
+	# pupil (moves)
+	draw_circle(pos + pupil_offset, pupil_radius, pupil_black)
+
+	# --- Blink (covers ONLY the eye circle area) ---
+	if blink_amount > 0.0:
+		var lid_h = (eye_radius * 2.0) * blink_amount
+		draw_rect(Rect2(pos.x - eye_radius, pos.y - eye_radius, eye_radius * 2.0, lid_h), pupil_black, true)
+
+	# glare
+	draw_line(lens_rect.position + Vector2(10, 10), lens_rect.position + Vector2(30, 4), glare_color, 3)
+
+
+
+func _draw_rounded_rect(r: Rect2, rad: float, col: Color) -> void:
+	rad = clamp(rad, 0, min(r.size.x, r.size.y) * 0.5)
+	draw_rect(Rect2(r.position + Vector2(rad, 0), Vector2(r.size.x - rad*2.0, r.size.y)), col, true)
+	draw_rect(Rect2(r.position + Vector2(0, rad), Vector2(r.size.x, r.size.y - rad*2.0)), col, true)
+	draw_circle(r.position + Vector2(rad, rad), rad, col)
+	draw_circle(r.position + Vector2(r.size.x - rad, rad), rad, col)
+	draw_circle(r.position + Vector2(rad, r.size.y - rad), rad, col)
+	draw_circle(r.position + Vector2(r.size.x - rad, r.size.y - rad), rad, col)
